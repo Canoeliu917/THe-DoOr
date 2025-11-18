@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文字流动交互效果</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.js"></script>
+    <!-- Load a crisp modern UI font for clarity -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            font-family: 'Cormorant Garamond', 'Noto Serif TC', serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            color: #fff;
+        }
+        #canvas-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+        .instructions {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background-color: rgba(255, 255, 255, 0.1);
+            padding: 10px 15px;
+            border-radius: 5px;
+            font-size: 14px;
+            backdrop-filter: blur(10px);
+            z-index: 10;
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        .title {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            text-align: center;
+            font-size: 28px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.8);
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div class="title"></div>
+    <div class="instructions"></div>
+    <div id="canvas-container"></div>
+
+    <script>
+        // 文字内容 - 戏剧台词与诗歌
+        const textLines = [
+            "To be, or not to be: that is the question:",
+            "Whether 'tis nobler in the mind to suffer",
+            "The slings and arrows of outrageous fortune,",
+            "Or to take arms against a sea of troubles",
+            "And by opposing end them. To die: to sleep;",
+            "—Ay, there's the rub; for in that sleep of death",
+            "What dreams may come when we have shuffled off this mortal coil",
+            "Must give us pause. There's the respect",
+            "That makes calamity of so long life.",
+            "Now is the winter of our discontent",
+            "Made glorious summer by this sun of York;",
+            "But soft, what light through yonder window breaks?",
+            "It is the east, and Juliet is the sun.",
+            "O Romeo, Romeo! wherefore art thou Romeo?",
+            "All the world's a stage, And all the men and women merely players;",
+            "They have their exits and their entrances;",
+            "And one man in his time plays many parts,",
+            "His acts being seven ages."
+        ];
+
+        let particles = [];
+        let mousePos;
+        let lastMousePos;
+        let mouseIsOver = false;
+    // roughly three characters wide (3 * ~14px spacing)
+    let flowRadius = 48;
+    let flowStrengthBase = 0.28; // gentler base flow
+    // disable periodic scramble to preserve text order
+    let lastScrambleTime = 0;
+    let scrambleInterval = Infinity; // disabled
+        let lastMouseMoveTime = 0;
+        let mouseStillTime = 0;
+        let isMouseStill = false;
+
+        function setup() {
+            const canvas = createCanvas(windowWidth, windowHeight);
+            canvas.parent('canvas-container');
+            // improve sharpness on high-density displays
+            pixelDensity(2);
+
+            // 鼠标事件
+            canvas.mouseOver(() => { mouseIsOver = true; });
+            canvas.mouseOut(() => { mouseIsOver = false; });
+
+            // 初始化鼠标位置
+            mousePos = createVector(width/2, height/2);
+            lastMousePos = createVector(width/2, height/2);
+
+            // 等待字体加载
+            const startParticles = () => {
+                // prefer a crisp UI font for clarity; fallback to serif for drama if available
+                textFont('Inter, Cormorant Garamond, Noto Serif TC, serif');
+                textSize(20);
+                textAlign(CENTER, CENTER);
+                createTextParticles();
+            };
+
+            if (document.fonts && document.fonts.ready) {
+                document.fonts.ready.then(startParticles).catch(startParticles);
+            } else {
+                startParticles();
+            }
+            // Use HSB for easier Klein-blue palette control
+            colorMode(HSB, 360, 100, 100, 255);
+        }
+
+        function createTextParticles() {
+            particles = [];
+            
+            // 将每行文字拆分为单个字符
+            for (let i = 0; i < textLines.length; i++) {
+                const line = textLines[i];
+                const yPos = height * 0.2 + i * 42;
+                
+                for (let j = 0; j < line.length; j++) {
+                    const char = line.charAt(j);
+                    const xPos = width * 0.1 + j * 14;
+                    
+                    particles.push(new TextParticle(char, xPos, yPos));
+                }
+            }
+        }
+
+        function draw() {
+            // 动态背景：当鼠标移动时使用更低 alpha（产生更长拖尾），静止时慢慢擦除为深 Klein 蓝
+            const mouseDelta = p5.Vector.sub(mousePos, lastMousePos);
+            const moving = mouseDelta.mag() > 0.5;
+
+            if (moving) {
+                // shorten trails by increasing alpha while moving
+                noStroke();
+                fill(215, 68, 24, 30); // brighter, slightly more opaque
+                rect(0, 0, width, height);
+            } else {
+                noStroke();
+                fill(215, 68, 24, 40);
+                rect(0, 0, width, height);
+            }
+
+            // 更新鼠标静止时间和状态
+            const currentTime = millis();
+            if (!moving) {
+                mouseStillTime = currentTime - lastMouseMoveTime;
+                if (mouseStillTime > 1000 && !isMouseStill) {
+                    isMouseStill = true;
+                    for (let particle of particles) particle.slowReturn = true;
+                }
+            } else {
+                lastMouseMoveTime = currentTime;
+                mouseStillTime = 0;
+                isMouseStill = false;
+                for (let particle of particles) particle.slowReturn = false;
+            }
+
+            // 更新和显示所有粒子
+            for (let particle of particles) {
+                particle.update(mouseDelta);
+                particle.display();
+            }
+
+            // 绘制连接线
+            drawConnections();
+
+            // periodic scramble disabled to preserve textual integrity
+
+            lastMousePos.set(mousePos);
+        }
+
+        function mouseMoved() {
+            mousePos.set(mouseX, mouseY);
+            return false;
+        }
+
+        function drawConnections() {
+            // 绘制粒子间的连接线
+            for (let i = 0; i < particles.length; i++) {
+                for (let j = i + 1; j < particles.length; j++) {
+                    const p1 = particles[i];
+                    const p2 = particles[j];
+                    const distance = p5.Vector.dist(p1.pos, p2.pos);
+                    
+                    if (distance < 40) {
+                        // softer connections: lower alpha and weight
+                        const alpha = map(distance, 0, 40, 60, 0);
+                        const hue = map(distance, 0, 40, 200, 240);
+                        stroke(hue, 50, 70, alpha);
+                        strokeWeight(0.5);
+                        line(p1.pos.x, p1.pos.y, p2.pos.x, p2.pos.y);
+                    }
+                }
+            }
+        }
+
+        // 文字粒子类
+        class TextParticle {
+            constructor(char, x, y) {
+                this.char = char;
+                this.originalPos = createVector(x, y);
+                this.targetPos = this.originalPos.copy();
+                this.pos = createVector(x, y);
+                this.vel = createVector(0, 0);
+                this.acc = createVector(0, 0);
+                this.size = 18;
+                this.maxSpeed = 1.4; // reduce top speed to avoid fast jitter
+                this.maxForce = 0.07; // gentler forces
+                this.originalChar = char;
+                this.displayChar = char;
+                // Klein-blue biased palette (hues around 210-230)
+                this.hue = random(210, 230);
+                this.saturation = random(65, 95);
+                this.brightness = random(45, 85);
+                this.alpha = 255;
+                this.rotation = 0;
+                this.targetRotation = 0;
+                this.slowReturn = false;
+                this.returnSpeed = 0.08;
+                this.lastCharChange = 0;
+            }
+            
+            update(mouseDelta) {
+                // 计算鼠标影响
+                if (mouseIsOver) {
+                    const mouseDist = p5.Vector.dist(this.pos, mousePos);
+                    if (mouseDist < flowRadius) {
+                        // 计算径向向量和切向
+                        const dir = p5.Vector.sub(this.pos, mousePos);
+                        const radial = dir.copy().normalize();
+                        const tangential = createVector(radial.y, -radial.x);
+
+                        // 强度随距离衰减，增强切向以突出水流感
+                        const strength = flowStrengthBase * (1 - mouseDist / flowRadius);
+                        const flowForce = tangential.mult(strength * 0.9); // emphasize flow but avoid hard swing
+
+                        // 轻微的径向推力，保持柔和
+                        const radialForce = radial.mult(0.02 * strength);
+
+                        this.applyForce(flowForce);
+                        this.applyForce(radialForce);
+                        
+                        // 添加旋转效果
+                        this.targetRotation = map(mouseDist, 0, flowRadius, PI/6, 0) * (mouseDelta.x > 0 ? 1 : -1);
+                    } else {
+                        this.targetRotation = 0;
+                    }
+                } else {
+                    this.targetRotation = 0;
+                }
+
+                // No return-to-target: pushes are permanent. Add damping to avoid runaway.
+                // 更新物理状态
+                this.vel.add(this.acc);
+                // apply slight damping every frame
+                this.vel.mult(0.92);
+                this.vel.limit(this.maxSpeed);
+                this.pos.add(this.vel);
+                
+                // 平滑旋转：减弱旋转以避免眩晕
+                this.rotation = lerp(this.rotation, this.targetRotation * 0.4, 0.06);
+                
+                this.acc.mult(0);
+            }
+            
+            applyForce(force) {
+                this.acc.add(force);
+            }
+            
+            display() {
+                push();
+                translate(this.pos.x, this.pos.y);
+                rotate(this.rotation);
+                
+                // 根据粒子状态设置颜色
+                const distToMouse = p5.Vector.dist(this.pos, mousePos);
+                let alpha = this.alpha;
+                let brightness = this.brightness;
+                
+                if (distToMouse < flowRadius) {
+                    // softer highlight: slightly increase brightness but keep saturation and alpha moderate
+                    alpha = map(distToMouse, 0, flowRadius, 220, this.alpha);
+                    brightness = map(distToMouse, 0, flowRadius, min(95, this.brightness + 12));
+                    const sat = min(100, this.saturation + 4);
+                    fill(this.hue, sat, brightness, alpha);
+                } else {
+                    fill(this.hue, this.saturation, brightness, alpha);
+                }
+                noStroke();
+                textSize(this.size);
+                text(this.displayChar, 0, 0);
+                pop();
+            }
+            
+            // 随机改变字符
+            changeChar() {
+                const currentTime = millis();
+                if (currentTime - this.lastCharChange > 500) {
+                    // 从文字内容中随机选择一个字符
+                    const randomLine = random(textLines);
+                    const randomChar = randomLine.charAt(floor(random(randomLine.length)));
+                    this.displayChar = randomChar;
+                    this.lastCharChange = currentTime;
+                }
+            }
+        }
+
+        // 将附近粒子字符打乱顺序
+        function scrambleNearby(center, radius) {
+            // intentionally left blank to preserve original text order (no-op)
+        }
+
+        function windowResized() {
+            resizeCanvas(windowWidth, windowHeight);
+            createTextParticles();
+        }
+    </script>
+</body>
+</html>
